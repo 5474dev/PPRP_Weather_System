@@ -1,15 +1,50 @@
 'use strict';
 const el=id=>document.getElementById(id);
 const canal=document.querySelector('.geo').dataset.mode==='canal';
-const colors={RF:'#35ffdf',WL:'#ac88ff',area:'#4df598',zone:'#ffc068',comp:'#94b7cb',pz:'#5fd6ff',block:'#ff857c',weather:'#fff369',met:'#e8adff'};
+const params=new URLSearchParams(location.search);
+const mr=params.get('mr')||'MR3';
+const colors={manual:'#ffb454',unknown:'#c0cad1',RF:'#35ffdf',WL:'#ac88ff',area:'#4df598',zone:'#ffc068',comp:'#94b7cb',pz:'#5fd6ff',block:'#ff857c',weather:'#fff369',met:'#e8adff'};
 const labels={'Current Co':'Condition','When const':'Construction','Organisati':'Organisation','Old Piezom':'Previous ID','Forest Res':'Forest reserve','ele':'Elevation','time':'Timestamp','FOR_DIST':'Forest district','FOR_TYPE':'Forest type'};
 const textNode=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
 const map=L.map('map',{minZoom:7,maxZoom:19,zoomSnap:0.25}).setView([3.25,103.28],10);
 L.control.scale({imperial:false}).addTo(map);
 new ResizeObserver(()=>map.invalidateSize()).observe(el('map'));
-const base=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
- maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'});
-el('streets').onchange=e=>e.target.checked?base.addTo(map):base.remove();
+function sentinel(year){
+ const legacy=year==='2016';
+ const licence=legacy?'by':'by-nc-sa';
+ const attribution='<a href="https://maps.eox.at/">EOX::Maps</a> / <a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data '+year+') / <a href="https://creativecommons.org/licenses/'+licence+'/4.0/">CC '+licence.toUpperCase()+' 4.0</a>';
+ return L.tileLayer.wms('https://tiles.maps.eox.at/wms',{
+  layers:legacy?'s2cloudless_3857':'s2cloudless-'+year+'_3857',
+  version:'1.1.1',format:'image/jpeg',styles:'',uppercase:true,transparent:false,
+  maxNativeZoom:14,maxZoom:19,attribution,referrerPolicy:'no-referrer'
+ });
+}
+const backgrounds={
+ '2016':sentinel('2016'),'2025':sentinel('2025'),
+ osm:L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'})
+};
+const picker=el('basemap'),message=el('base-status');
+let active=null;
+for(const layer of Object.values(backgrounds)){
+ layer.on('loading',()=>{if(layer===active)message.textContent='Loading basemap...'});
+ layer.on('load',()=>{
+  if(layer!==active)return;
+  const visible=layer.getContainer().querySelector('img.leaflet-tile-loaded');
+  message.textContent=visible?'':'Basemap unavailable. Check connection or select another layer.';
+ });
+ layer.on('tileerror',()=>{if(layer===active)message.textContent='Some basemap tiles are unavailable.'});
+}
+function setBase(){
+ if(active)active.remove();
+ active=backgrounds[picker.value];
+ message.textContent='';
+ el('eox-note').hidden=picker.value!=='2025';
+ if(active)active.addTo(map);
+}
+picker.onchange=()=>{setBase();sessionStorage.setItem('pprp-base',picker.value)};
+const previous=sessionStorage.getItem('pprp-base');
+if(previous&&Object.hasOwn(backgrounds,previous))picker.value=previous;
 map.on('mousemove',e=>el('coords').textContent=e.latlng.lat.toFixed(6)+'° N   '+e.latlng.lng.toFixed(6)+'° E');
 function popup(f,group){
  const box=document.createElement('div');
@@ -21,16 +56,32 @@ function popup(f,group){
   const [x,y]=f.geometry.coordinates;
   box.append(textNode('div',y.toFixed(6)+'° N   '+x.toFixed(6)+'° E'));
  }
+ if(f.properties.mode){
+  const link=textNode('a','View readings');
+  link.href='/piezometer?'+new URLSearchParams({point:f.properties.title,mr});
+  box.append(link);
+ }
  return box;
 }
 function init(data,jps){
  if(!canal){
+  const points=data.pz.features;
+  for(const [key,label,mode] of [['pz','PZ / Logger','Logger'],['manual','PZ / Manual','Manual'],['unknown','PZ / Unconfirmed','Unknown']]){
+   data[key]={type:'FeatureCollection',label,features:points.filter(f=>(f.properties.mode||'Unknown')===mode)};
+  }
   for(const key of ['RF','WL']){
    data[key]={type:'FeatureCollection',label:key==='RF'?'JPS Rainfall':'JPS Water Level',
     features:jps.features.filter(f=>f.properties.types.includes(key))};
   }
  }
- const keys=canal?['area','comp','block']:['area','zone','comp','pz','block','weather','met','RF','WL'];
+ const keys=canal?['area','comp','block']:['area','zone','comp','pz','manual','unknown','block','weather','met','RF','WL'];
+ const shapes={WL:'polygon(50% 0,100% 100%,0 100%)',manual:'polygon(50% 0,100% 50%,50% 100%,0 50%)',pz:'inset(0)'};
+ function icon(key,small=false){
+  const size=key==='WL'?(small?12:18):11;
+  const shape=shapes[key];
+  return L.divIcon({className:'geo-symbol '+key,iconSize:[size,size],
+   html:'<div style="width:100%;height:100%;background:'+colors[key]+';clip-path:'+shape+'"></div>'});
+ }
  const groups={},checks={},counts={},index=[];
  const dual=item=>item.feature.properties.types?.length===2;
  const combined=()=>!canal&&checks.RF.checked&&checks.WL.checked;
@@ -49,7 +100,7 @@ function init(data,jps){
   const group=groups[key]=L.geoJSON(null,{
    pane:key,
    style:{color,weight:key==='area'?2.3:1,opacity:key==='comp'?0.6:1,fillOpacity:key==='zone'?0.18:key==='area'?0.12:0.025},
-   pointToLayer:(f,pos)=>L.circleMarker(pos,{pane:key,radius:hydro?8:station?8:4.5,weight:1.2,color:'#061915',fillColor:color,fillOpacity:1}),
+   pointToLayer:(f,pos)=>shapes[key]?L.marker(pos,{pane:key,icon:icon(key),title:f.properties.title}):L.circleMarker(pos,{pane:key,radius:hydro?10:station?8:4.5,weight:1.2,color:'#061915',fillColor:color,fillOpacity:1}),
    onEachFeature:(f,item)=>{
     item.bindPopup(()=>popup(f,layer.label));
     item.bindTooltip(textNode('span',f.properties.title),{permanent:station,direction:'right',offset:[7,0]});
@@ -58,7 +109,7 @@ function init(data,jps){
   }).addData(layer);
   const label=document.createElement('label'),check=checks[key]=document.createElement('input');
   check.type='checkbox';check.checked=key!=='comp';
-  const dot=document.createElement('i');dot.style.background=color;
+  const dot=document.createElement('i');dot.style.background=color; if(shapes[key]){dot.style.clipPath=shapes[key];dot.style.borderRadius='0'}
   counts[key]=textNode('b',layer.features.length);
   label.append(check,dot,document.createTextNode(layer.label),counts[key]);
   el('geo-layers').append(label);
@@ -66,7 +117,7 @@ function init(data,jps){
  function update(){
   let total=0;
   if(!canal){
-   groups.WL.eachLayer(item=>item.setRadius(combined()&&dual(item)?4.5:8));
+   groups.WL.eachLayer(item=>item.setIcon(icon('WL',combined()&&dual(item))));
    if(combined())total-=data.WL.features.filter(f=>f.properties.types.length===2).length;
   }
   for(const key of keys){
@@ -113,9 +164,11 @@ function init(data,jps){
  for(const check of Object.values(checks))check.onchange=update;
  el('extent').onclick=fit;
  el('find').oninput=search;
- update();fit();
+ update();fit();setBase();
+ const focus=index.find(r=>r.f.properties.mode&&r.f.properties.title===params.get('point'));
+ if(focus){map.setView(focus.item.getLatLng(),16,{animate:false});focus.item.openPopup()}
 }
-Promise.all([fetch('/project-map/data').then(r=>r.json()),
+Promise.all([fetch('/project-map/data?mr='+encodeURIComponent(mr)).then(r=>r.json()),
  canal?null:fetch('/project-map/jps').then(r=>r.json())]).then(([data,jps])=>init(data,jps)).catch(err=>{
  el('map-state').textContent='Unable to load map. Sign in again and reload.';console.error(err);
 });

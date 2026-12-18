@@ -5,6 +5,11 @@ from datetime import date, datetime
 from flask import request, abort, flash, redirect, session, render_template_string, url_for
 
 
+if __package__:
+    from . import piezo
+else:
+    import piezo
+
 def register_modules(app, db, base, periods, current_period):
     def page(**context):
         return render_template_string(base.replace('BODY', "{% include 'modules.html' %}"), **context)
@@ -17,9 +22,12 @@ def register_modules(app, db, base, periods, current_period):
     from pathlib import Path
     maps_ready=all(Path(__file__).with_name(f).is_file() for f in ('project.json','jps.json'))
 
+    with db() as c:
+        piezo.schema(c)
+
     @app.get('/project-map')
     def project_map():
-        return page(maps_ready=maps_ready,map_mode='project',title='Project Map')
+        return page(periods=periods,current_mr=current_period(),maps_ready=maps_ready,map_mode='project',title='Project Map')
 
     @app.get('/canal-blocks')
     def canal_blocks():
@@ -35,7 +43,14 @@ def register_modules(app, db, base, periods, current_period):
     def project_data():
         from flask import send_file
         from pathlib import Path
-        response=send_file(Path(__file__).with_name('project.json'),mimetype='application/json')
+        import json
+        from flask import jsonify
+        mr=current_period()
+        if mr not in periods:abort(400)
+        bundle=json.loads(Path(__file__).with_name('project.json').read_text(encoding='utf8'))
+        with db() as c:
+            piezo.add_map_features(bundle,piezo.stations(c,*periods[mr]),mr)
+        response=jsonify(bundle)
         response.headers['Cache-Control']='private, no-store'
         return response
 
@@ -53,6 +68,8 @@ def register_modules(app, db, base, periods, current_period):
         file=request.files.get('file')
         if not file or not file.filename.lower().endswith('.csv'):
             abort(400)
+        method=request.form.get('method','Logger')
+        if method not in ('Logger','Manual'):abort(400)
         line=1
         try:
             rows=csv.DictReader(io.TextIOWrapper(file.stream,encoding='utf-8-sig',newline=''),strict=True)
@@ -69,8 +86,9 @@ def register_modules(app, db, base, periods, current_period):
                     level=float(row['water_level_cm'])
                     if not point or len(point)>100 or dt.tzinfo or not math.isfinite(level):
                         raise ValueError
-                    result=c.execute('insert or ignore into piezometer_readings values(?,?,?)',
-                                     (point,str(dt),level))
+                    stamp=dt.date().isoformat() if dt.time()==datetime.min.time() else str(dt)
+                    result=c.execute("insert or ignore into pz_series values(?,?,?,?,'CSV')",
+                                     (point,stamp,method,level))
                     added+=result.rowcount
                     skipped+=1-result.rowcount
                 if not added+skipped:
@@ -84,24 +102,4 @@ def register_modules(app, db, base, periods, current_period):
 
     @app.get('/piezometer')
     def piezometer():
-        mr=current_period()
-        if mr not in periods:
-            abort(400)
-        start,end=periods[mr]
-        with db() as c:
-            points=[r[0] for r in c.execute('select distinct point from piezometer_readings order by point')]
-            point=request.args.get('point') or (points[0] if points else '')
-            data=c.execute("""select substr(dt,1,7),count(*),round(avg(level),2),min(level),max(level)
-                from piezometer_readings where point=? and dt>=? and dt<? group by 1 order by 1""",
-                (point,start,end+'Z')).fetchall()
-        first=date.fromisoformat(start)
-        last=date.fromisoformat(end)
-        keys=[date(i//12,i%12+1,1) for i in range(first.year*12+first.month-1,last.year*12+last.month)]
-        values={r[0]:r[2] for r in data}
-        low=math.floor(min(values.values(),default=0))-1
-        high=math.ceil(max(values.values(),default=0))+1
-        series=[(point,'#45f79b')]
-        lines=[(point,series[0][1],[values.get(d.strftime('%Y-%m')) for d in keys])]
-        return page(piezo=True,points=points,point=point,current_mr=mr,periods=periods,
-                    monthly=data,series=series,months=[d.strftime('%b %y') for d in keys],
-                    charts=[('Mean water level','cm',low,high,lines)])
+        return piezo.dashboard(db,page,periods,current_period())

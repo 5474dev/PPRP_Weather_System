@@ -24,3 +24,4 @@
 @media(max-width:850px){.geo{display:flex;flex-direction:column}.geo-body{order:-1}#map{min-height:440px;height:58vh;flex:none}#geo-layers{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}}
 @media(max-width:480px){#geo-layers{display:block}}
 .geo .jps-note{font-size:12px;line-height:1.5;margin:10px 0 0}#geo-layers label:nth-last-child(-n+2) i{outline:1px solid #b4d9d5;outline-offset:2px}
+.geo-symbol{filter:drop-shadow(0 0 1.4px #031216)}.geo-symbol.WL{filter:drop-shadow(0 0 1px black)}
