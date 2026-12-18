@@ -1,0 +1,28 @@
+<link rel="stylesheet" href="/static/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/map.css">
+<h1>{{title}}</h1>
+<p>Pahang Peatland Restoration Project · WGS84 · {{'Canal block inventory, 10 Dec 2025' if map_mode=='canal' else 'Pekan, Pahang'}}</p>
+<div class="geo" data-mode="{{map_mode}}">
+<aside>
+<h2>Layers</h2>
+<div id="geo-layers"></div>
+{% if map_mode=='project' %}
+<p class="jps-note"><a href="https://publicinfobanjir.water.gov.my/" target="_blank" rel="noopener noreferrer">JPS Public InfoBanjir</a> ? 18 Dec 2026<br>
+Station locations within 15 km of the project. Two colours indicate both measurements. Locations only, not live readings.</p>
+{% endif %}
+{% if map_mode=='canal' %}
+<label>Block category<select id="category"><option value="">All categories</option></select></label>
+{% endif %}
+<label class="base"><input type="checkbox" id="streets"> OpenStreetMap (online)</label>
+<button id="extent">Fit visible layers</button>
+<h2>Find a location</h2>
+<input type="search" id="find" aria-label="Search map features" placeholder="{{'Block ID or sector' if map_mode=='canal' else 'ID, village, river or sector'}}">
+<div id="matches"></div>
+</aside>
+<div class="geo-body">
+<div id="map" aria-label="{{title}}" role="region"></div>
+<div class="geo-bar"><span id="map-state" role="status">Loading layers…</span><span id="coords"></span></div>
+</div>
+</div>
+<script src="/static/leaflet/leaflet.js"></script>
+<script src="/static/map.js?v=jps1"></script>

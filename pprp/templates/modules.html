@@ -1,0 +1,38 @@
+{% if piezo %}
+<h1>Piezometer</h1>
+<p>Groundwater monitoring · GMT+08:00 · Water levels in centimetres</p>
+<form class="filters" method="get">
+<div><span>Monitoring period</span><div class="periods">
+{% for code in periods %}<a href="{{url_for('piezometer',mr=code,point=point or None)}}" {% if current_mr==code %}aria-current="true"{% endif %}>{{code}}</a>{% endfor %}
+</div></div>
+<input type="hidden" name="mr" value="{{current_mr}}">
+{% if points %}
+<label>Piezometer ID<select name="point" onchange="this.form.requestSubmit()">
+{% for id in points %}<option {% if id==point %}selected{% endif %}>{{id}}</option>{% endfor %}
+</select></label>
+{% endif %}
+</form>
+{% for msg in get_flashed_messages() %}<p role="status">{{msg}}</p>{% endfor %}
+{% if request.role!='viewer' %}
+<details class="panel" {% if not points %}open{% endif %}><summary>Upload piezometer CSV</summary>
+<p>Use the template with one reading per row. Enter local timestamps as YYYY-MM-DD HH:MM:SS and signed levels in cm. Existing readings for the same ID and time are skipped.</p>
+<form method="post" action="/piezometer/upload" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{session.csrf}}"><input type="hidden" name="mr" value="{{current_mr}}">
+<input type="file" name="file" accept=".csv" required aria-label="Piezometer CSV"><button>Upload CSV</button>
+<a href="/static/piezometer.csv" download>Download template</a></form>
+</details>
+{% endif %}
+{% include 'trends.html' %}
+{% if monthly %}
+<section><h2>{{point}} · Monthly readings</h2><div class="scroll"><table>
+<tr><th>Month</th><th>Readings</th><th>Mean (cm)</th><th>Min (cm)</th><th>Max (cm)</th></tr>
+{% for row in monthly %}<tr>{% for v in row %}<td>{{v}}</td>{% endfor %}</tr>{% endfor %}
+</table></div></section>
+{% endif %}
+{% elif asset_mode %}
+{% include 'assets.html' %}
+{% elif map_mode %}
+{% if maps_ready %}{% include 'map.html' %}{% else %}<h1>{{title}}</h1><p>Private map data not installed.</p>{% endif %}
+{% else %}
+{% include 'grm.html' %}
+{% endif %}
